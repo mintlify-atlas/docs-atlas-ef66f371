@@ -1,0 +1,107 @@
+---
+title: "Stage 1: Subfinder — passive subdomain enumeration"
+description: "Subfinder passively enumerates subdomains from CT logs and public APIs without querying the target directly, producing subdomains.txt as input for DNSx."
+---
+
+Subfinder is the first stage of the pipeline. It queries public data sources — certificate transparency logs, DNS datasets, and third-party APIs — to build a list of known subdomains for your target domain. Because Subfinder relies entirely on passive sources, it does not send any requests directly to the target, making this stage invisible to the target's intrusion detection systems. The output of this stage, `subdomains.txt`, is the seed for every subsequent stage in the pipeline.
+
+## What the pipeline runs
+
+`run_subfinder()` in `scripts/recon_pipeline.py` (line 96) executes the following command:
+
+```bash
+subfinder -d {domain} -o {subs_file} -silent
+```
+
+- `-d {domain}` — the target domain passed to the pipeline
+- `-o {subs_file}` — writes discovered subdomains to `subdomains.txt` in the session directory
+- `-silent` — suppresses banner and informational output so only subdomains appear in the output file
+
+The command runs with a **90-second timeout** enforced by `run_cmd()`. If Subfinder exceeds this limit, the pipeline treats the stage as failed.
+
+## Output
+
+Subfinder writes one subdomain per line to `subdomains.txt` inside the session directory:
+
+```
+output/example.com_20250426_143000/subdomains.txt
+```
+
+Example contents:
+
+```
+api.example.com
+mail.example.com
+dev.example.com
+staging.example.com
+cdn.example.com
+```
+
+After Subfinder completes, the pipeline reads this file with `open(self.subs_file).readlines()` and logs the count:
+
+```
+✅ 47 subdominios
+```
+
+## Failure behavior
+
+`run_subfinder()` returns `False` — aborting the entire pipeline — if either of these conditions is true:
+
+- The `subfinder` command exits with a non-zero return code
+- `subdomains.txt` does not exist after the command completes
+
+If the pipeline aborts at this stage, `run()` logs `❌ Subfinder falló` and no further stages execute. No reports are generated.
+
+<Warning>
+  If Subfinder fails, verify that the `subfinder` binary is installed and available in your `$PATH`. Run `subfinder -version` to confirm.
+</Warning>
+
+## Configuration
+
+The following keys in `config/config.json` correspond to Subfinder settings:
+
+```json config/config.json
+{
+  "subfinder": {
+    "sources": ["all"],
+    "timeout": 30,
+    "rate_limit": 10
+  }
+}
+```
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `sources` | `["all"]` | Data sources Subfinder queries. `"all"` enables every built-in source. |
+| `timeout` | `30` | Per-source timeout in seconds (Subfinder-internal, separate from the pipeline's 90s command timeout). |
+| `rate_limit` | `10` | Maximum requests per second to external APIs. |
+
+<Note>
+  The `-silent` flag in the pipeline command is hardcoded and is always passed regardless of what you configure in `config.json`. The config values above affect Subfinder's internal behavior, not the command arguments assembled by the pipeline.
+</Note>
+
+## Expanding coverage with API keys
+
+By default, Subfinder queries only sources that don't require authentication. To get significantly more subdomains, configure API keys for services like Shodan, Censys, SecurityTrails, and others using Subfinder's provider config file:
+
+```bash
+mkdir -p ~/.config/subfinder/
+nano ~/.config/subfinder/provider-config.yaml
+```
+
+Example `provider-config.yaml`:
+
+```yaml ~/.config/subfinder/provider-config.yaml
+securitytrails:
+  - YOUR_SECURITYTRAILS_API_KEY
+censys:
+  - YOUR_CENSYS_API_ID:YOUR_CENSYS_API_SECRET
+shodan:
+  - YOUR_SHODAN_API_KEY
+```
+
+<Tip>
+  Even without API keys, Subfinder's passive sources (especially certificate transparency logs) typically return hundreds of subdomains for most targets. API keys improve coverage but are not required for the pipeline to run.
+</Tip>
+
+Refer to the [Subfinder documentation](https://github.com/projectdiscovery/subfinder#post-installation-instructions) for the full list of supported providers and the expected format for each key.

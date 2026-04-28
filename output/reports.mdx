@@ -1,0 +1,171 @@
+---
+title: "HTML and JSON scan reports: structure and contents"
+description: "After every pipeline run, the pipeline writes a self-contained HTML report and a structured JSON report to output/html/ and output/json/ respectively."
+---
+
+After every successful pipeline run, `generate_html_report()` and `generate_json_report()` write two report files to the `output/` directory. The HTML report is a self-contained, browser-ready document you can open immediately to review scan results at a glance. The JSON report contains the same data in structured form, ready to feed into other tools or scripts. Both reports are generated from the same in-memory data — subdomains read from `subdomains.txt`, alive hosts parsed from `alive.json`, vulnerabilities parsed from `vulnerabilities.json`, and screenshots counted from the session screenshot directory.
+
+## HTML report
+
+### File path
+
+```
+output/html/report_<domain>_<timestamp>.html
+```
+
+For example:
+
+```
+output/html/report_example.com_20250426_143000.html
+```
+
+### How it's generated
+
+`generate_html_report()` in `scripts/recon_pipeline.py` (line 196) reads the session output files, builds an HTML string, and writes it to `output/html/`. The report is fully self-contained — all CSS is embedded in the `<style>` block, and no external libraries or stylesheets are loaded. You can open it in any browser, offline, without a web server.
+
+### Statistics summary
+
+At the top of the report, four stat boxes display the key numbers from the scan:
+
+| Stat | Source |
+|------|--------|
+| Total subdomains | Line count of `subdomains.txt` |
+| Alive hosts | Line count of `alive.json` |
+| Vulnerabilities | Line count of `vulnerabilities.json` |
+| Screenshots | Count of `.jpeg` and `.png` files in the screenshot directory |
+
+### Subdomains table
+
+Lists up to the first **100** subdomains from `subdomains.txt`, numbered sequentially. If the scan found more than 100 subdomains, the report appends a note below the table:
+
+```
+... y N más
+```
+
+where `N` is the number of subdomains beyond the first 100.
+
+### Active hosts table
+
+Lists up to the first **50** live hosts parsed from `alive.json`. Each row contains:
+
+| Column | Field in `alive.json` |
+|--------|----------------------|
+| URL | `url` |
+| Status | `status_code` |
+| Title | `title` (truncated to 60 characters) |
+| Technologies | `tech` array, joined with commas |
+
+If more than 50 hosts were found, a note appears below the table indicating how many more were omitted.
+
+### Vulnerabilities table
+
+Lists up to the first **30** findings parsed from `vulnerabilities.json`. Each row contains:
+
+| Column | Field in `vulnerabilities.json` |
+|--------|---------------------------------|
+| Severity | `info.severity` (uppercased) |
+| Name | `info.name` (truncated to 80 characters) |
+| Host | `host` |
+| Template | `template-id` |
+
+Severity cells are color-coded using CSS classes:
+
+| Severity | Color |
+|----------|-------|
+| `CRITICAL` | Red (`#dc3545`) |
+| `HIGH` | Orange (`#fd7e14`) |
+| `MEDIUM` | Yellow (`#ffc107`) |
+
+### Screenshots summary
+
+The screenshots section displays the path to the session screenshot directory and the total count of captures. The screenshots themselves are not embedded in the HTML — you navigate to the directory directly to view them.
+
+<Tip>
+  The HTML report is generated from whatever data files exist at report time. If a stage was skipped or failed (for example, Nuclei found nothing), the corresponding table will be empty. This is expected — it does not mean the report itself failed to generate.
+</Tip>
+
+---
+
+## JSON report
+
+### File path
+
+```
+output/json/report_<domain>_<timestamp>.json
+```
+
+For example:
+
+```
+output/json/report_example.com_20250426_143000.json
+```
+
+### How it's generated
+
+`generate_json_report()` in `scripts/recon_pipeline.py` (line 285) reads the same session files as the HTML report, assembles a Python dictionary, and writes it to `output/json/` using `json.dump()` with `indent=2`.
+
+### Report structure
+
+```json
+{
+  "target": "example.com",
+  "timestamp": "20250426_143000",
+  "statistics": {
+    "total_subdomains": 42,
+    "alive_hosts": 18,
+    "vulnerabilities": 3
+  },
+  "subdomains": ["sub1.example.com", "sub2.example.com"],
+  "alive_hosts": [...],
+  "vulnerabilities": [...]
+}
+```
+
+<ResponseField name="target" type="string" required>
+  The target domain as passed to the pipeline (e.g., `"example.com"`).
+</ResponseField>
+
+<ResponseField name="timestamp" type="string" required>
+  The session timestamp in `YYYYMMDD_HHMMSS` format (e.g., `"20250426_143000"`). Matches the timestamp in the filename.
+</ResponseField>
+
+<ResponseField name="statistics" type="object" required>
+  Aggregated counts for the session.
+
+  <Expandable title="statistics fields">
+    <ResponseField name="total_subdomains" type="integer">
+      Total number of subdomains discovered by Subfinder.
+    </ResponseField>
+    <ResponseField name="alive_hosts" type="integer">
+      Number of HTTP/HTTPS hosts confirmed live by HTTPx.
+    </ResponseField>
+    <ResponseField name="vulnerabilities" type="integer">
+      Number of findings reported by Nuclei.
+    </ResponseField>
+  </Expandable>
+</ResponseField>
+
+<ResponseField name="subdomains" type="array of strings" required>
+  All subdomains from `subdomains.txt`, one entry per line. No truncation — the full list is included.
+</ResponseField>
+
+<ResponseField name="alive_hosts" type="array of objects" required>
+  All HTTPx JSON objects from `alive.json`, one per live host. Each object includes `url`, `status_code`, `title`, and `tech` at minimum.
+</ResponseField>
+
+<ResponseField name="vulnerabilities" type="array of objects" required>
+  All Nuclei JSON objects from `vulnerabilities.json`, one per finding. Each object includes `template-id`, `info.name`, `info.severity`, and `host` at minimum.
+</ResponseField>
+
+### Use cases
+
+The JSON report is designed for programmatic processing. Common use cases include:
+
+- Importing findings into **Burp Suite** via a custom extension
+- Creating issues in **Jira** or cards in **Notion** from the vulnerabilities array
+- Feeding subdomain lists into additional tools or scripts
+- Diffing reports across multiple runs to identify new assets or findings
+
+<Note>
+  Unlike the HTML report, the JSON report includes the **full** subdomains list, alive hosts list, and vulnerabilities list — not just the first 100/50/30 entries. Use the JSON report when you need complete data for automated processing.
+</Note>

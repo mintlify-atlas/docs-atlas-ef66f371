@@ -1,0 +1,106 @@
+---
+title: "System requirements and prerequisites for the pipeline"
+description: "Before installing the pipeline you need: Linux or macOS, Python 3.8+, Go, and five binaries — subfinder, dnsx, httpx, gowitness, and nuclei — in your PATH."
+---
+
+Before you install Bug Bounty Recon Pipeline, you need to confirm that your system meets the OS and runtime requirements and that you have a path for installing Go-based tool binaries. The pipeline orchestrates five external binaries — Subfinder, DNSx, HTTPx, GoWitness, and Nuclei — that must each be present and accessible on your system before you run a scan. Taking a few minutes to verify these prerequisites now prevents confusing errors later.
+
+## Operating system
+
+The pipeline is supported on:
+
+- **Linux** — Ubuntu/Debian is recommended
+- **macOS**
+
+<Note>
+  Windows is not officially supported. You can run the pipeline on Windows using WSL2 (Windows Subsystem for Linux), but this configuration is not tested or maintained.
+</Note>
+
+## Python
+
+| Requirement | Minimum version |
+|-------------|----------------|
+| Python      | 3.8            |
+| pip         | 21             |
+
+The pipeline's only Python dependency is `requests>=2.28.0`, used for sending Telegram notifications. Verify your Python and pip versions with:
+
+```bash
+python3 --version
+pip3 --version
+```
+
+## Go
+
+All five pipeline tool binaries are written in Go and installed via `go install`. You need Go installed and `~/go/bin` on your `PATH` before you can install the tools.
+
+Verify Go is available with:
+
+```bash
+go version
+```
+
+If Go is not installed, see the [setup guide](/installation/setup) for installation instructions.
+
+## External tool binaries
+
+The pipeline requires five tool binaries. All must be installed and available in your `$PATH`, with one exception: the script always looks for HTTPx at the explicit path `~/go/bin/httpx` rather than resolving it through `$PATH`.
+
+| Tool        | Purpose                                      | Source                                                                         |
+|-------------|----------------------------------------------|--------------------------------------------------------------------------------|
+| `subfinder` | Passive subdomain enumeration                | [projectdiscovery/subfinder](https://github.com/projectdiscovery/subfinder)   |
+| `dnsx`      | DNS resolution and wildcard filtering        | [projectdiscovery/dnsx](https://github.com/projectdiscovery/dnsx)             |
+| `httpx`     | HTTP/HTTPS probing and tech fingerprinting   | [projectdiscovery/httpx](https://github.com/projectdiscovery/httpx)           |
+| `gowitness` | Automated web screenshot capture             | [sensepost/gowitness](https://github.com/sensepost/gowitness)                 |
+| `nuclei`    | Vulnerability scanning with templates        | [projectdiscovery/nuclei](https://github.com/projectdiscovery/nuclei)         |
+
+<Warning>
+  HTTPx must be installed at `~/go/bin/httpx`. The pipeline script hardcodes this path and will not find HTTPx through `$PATH` alone. Installing HTTPx via `go install` (the recommended method) places the binary there automatically.
+</Warning>
+
+## Verifying your tools
+
+Run each tool's version command individually to confirm it is installed and executable:
+
+```bash
+subfinder -version
+dnsx -version
+httpx -version
+gowitness version
+nuclei -version
+```
+
+To check all tools at once, run this script:
+
+```bash
+for tool in subfinder dnsx httpx gowitness nuclei; do
+  if command -v "$tool" &> /dev/null; then
+    echo "✅ $tool found: $(command -v $tool)"
+  else
+    echo "❌ $tool NOT found"
+  fi
+done
+```
+
+Verify HTTPx is present at the specific path the script requires:
+
+```bash
+ls -la ~/go/bin/httpx
+```
+
+Verify that Nuclei templates are present (they are downloaded automatically on first run if missing):
+
+```bash
+ls ~/nuclei-templates/ | head -10
+```
+
+## Optional: Telegram bot
+
+The pipeline can send a notification to a Telegram chat when a scan completes. This feature is optional — the pipeline runs normally with Telegram disabled.
+
+To use it you need:
+
+- A Telegram bot token from [@BotFather](https://t.me/BotFather)
+- Your Telegram chat ID
+
+See the [configuration guide](/installation/configuration) for how to set these values.

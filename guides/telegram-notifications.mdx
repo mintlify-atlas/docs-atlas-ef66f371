@@ -1,0 +1,67 @@
+---
+title: "Set up Telegram notifications for completed recon scans"
+description: "Configure a Telegram bot to receive scan completion alerts with subdomain counts, live hosts, vulnerability totals, and newly discovered asset summaries."
+---
+
+Bug Bounty Recon Pipeline can send a Telegram message when each scan completes, summarizing subdomains found, live hosts, vulnerabilities, and any newly discovered assets. This is especially useful when running scans in the background or on a schedule.
+
+<Warning>
+  Keep your `bot_token` out of version control. The `.gitignore` already excludes `config/config.json`, but double-check before pushing.
+</Warning>
+
+## Create a Telegram bot
+
+<Steps>
+  <Step title="Message @BotFather">
+    Open Telegram and start a chat with [@BotFather](https://t.me/BotFather). Send the `/newbot` command and follow the prompts to name your bot.
+  </Step>
+  <Step title="Copy your bot token">
+    BotFather will reply with a token that looks like `123456789:ABCdefGHIjklMNOpqrSTUvwxYZ`. Save this — you'll add it to `config.json`.
+  </Step>
+  <Step title="Get your chat ID">
+    Send any message to your new bot, then visit this URL in a browser (replace `TOKEN` with your actual token):
+
+    ```
+    https://api.telegram.org/botTOKEN/getUpdates
+    ```
+
+    Look for the `"id"` field inside the `"chat"` object in the JSON response — that number is your `chat_id`.
+  </Step>
+  <Step title="Update config.json">
+    ```json config/config.json
+    {
+      "telegram": {
+        "bot_token": "123456789:ABCdefGHIjklMNOpqrSTUvwxYZ",
+        "chat_id": "123456789",
+        "enabled": true
+      }
+    }
+    ```
+  </Step>
+</Steps>
+
+## What the notification contains
+
+When a scan finishes, the pipeline calls `send_telegram()` and posts a message with:
+
+- Total subdomains discovered
+- Number of live hosts
+- Number of vulnerabilities found
+- Number of **new** subdomains (not seen in previous runs against the same domain)
+- Number of screenshots captured
+- File paths for the HTML report, JSON report, and screenshot directory
+- If there are new subdomains: up to 5 example hostnames listed
+
+## When notifications are skipped
+
+The pipeline silently skips sending if any of the following are true:
+
+- `telegram.enabled` is `false`
+- `bot_token` is empty or still set to the placeholder value
+- `chat_id` is empty
+
+No error is raised — the scan completes normally without a notification.
+
+<Tip>
+  To test your setup, run the pipeline against a small target and check your Telegram app within a few seconds of the scan completing.
+</Tip>

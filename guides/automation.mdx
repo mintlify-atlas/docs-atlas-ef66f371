@@ -1,0 +1,79 @@
+---
+title: "Automate and schedule recurring recon pipeline scans"
+description: "Run Bug Bounty Recon Pipeline in the background with nohup or tmux, and schedule recurring scans with cron for continuous subdomain monitoring."
+---
+
+Bug Bounty Recon Pipeline is designed to run unattended. For large targets or ongoing monitoring programs, you can run scans in the background and schedule them to repeat automatically. The SQLite history database tracks subdomains across runs, so each scheduled scan reveals newly appearing assets.
+
+## Run in the background with nohup
+
+For large targets with many subdomains, close your terminal without interrupting the scan:
+
+```bash
+nohup python3 scripts/recon_pipeline.py example.com > output/logs/nohup.log 2>&1 &
+```
+
+Monitor progress in real time from another terminal:
+
+```bash
+tail -f output/logs/nohup.log
+```
+
+## Run inside tmux
+
+`tmux` lets you detach and reattach to a running scan session:
+
+```bash
+# Start a named session
+tmux new-session -s recon
+
+# Run the pipeline
+python3 scripts/recon_pipeline.py example.com
+
+# Detach (keep scan running): Ctrl+B then D
+# Reattach later:
+tmux attach -t recon
+```
+
+## Schedule scans with cron
+
+Use `cron` for recurring scans — pair this with [Telegram notifications](/guides/telegram-notifications) so you're alerted when each run finishes.
+
+```bash
+# Open your crontab
+crontab -e
+```
+
+```bash
+# Run every day at 3:00 AM
+0 3 * * * cd /opt/bugbounty-recon-pipeline && python3 scripts/recon_pipeline.py example.com
+
+# Run every Monday at 6:00 AM
+0 6 * * 1 cd /opt/bugbounty-recon-pipeline && python3 scripts/recon_pipeline.py example.com
+```
+
+<Note>
+  When running via cron, use the absolute path to the project directory or `cd` into it first, as shown above. Relative paths won't resolve correctly.
+</Note>
+
+## Scan multiple targets sequentially
+
+```bash
+for domain in target1.com target2.com target3.com; do
+  python3 scripts/recon_pipeline.py "$domain"
+done
+```
+
+Each domain gets its own timestamped session directory under `output/`, and the history database tracks subdomains per domain independently.
+
+## Run from an absolute path
+
+Useful in scripts or cron jobs where the working directory may vary:
+
+```bash
+python3 /opt/bugbounty-recon-pipeline/scripts/recon_pipeline.py target.com
+```
+
+<Tip>
+  The `output/history.db` database grows over time as you run more scans. Keep it intact — it's the source of truth for new subdomain detection across all your runs.
+</Tip>

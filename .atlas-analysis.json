@@ -1,0 +1,87 @@
+{
+  "projectType": "cli-tool",
+  "projectName": "Bug Bounty Recon Pipeline",
+  "projectDescription": "An automated reconnaissance pipeline for bug bounty hunters that chains Subfinder, DNSx, HTTPx, GoWitness, and Nuclei to discover subdomains, fingerprint live hosts, capture screenshots, and scan for vulnerabilities — all from a single command.",
+  "theme": "aspen",
+  "primaryColor": "#94cb04",
+  "lightColor": "#545454",
+  "darkColor": null,
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart"
+            ]
+          },
+          {
+            "group": "Installation",
+            "pages": [
+              "installation/prerequisites",
+              "installation/setup",
+              "installation/configuration"
+            ]
+          },
+          {
+            "group": "Pipeline Stages",
+            "pages": [
+              "pipeline/overview",
+              "pipeline/subfinder",
+              "pipeline/dnsx",
+              "pipeline/httpx",
+              "pipeline/gowitness",
+              "pipeline/nuclei"
+            ]
+          },
+          {
+            "group": "Output & Reporting",
+            "pages": [
+              "output/reports",
+              "output/directory-structure",
+              "output/history-database"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/telegram-notifications",
+              "guides/automation",
+              "guides/best-practices"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Five-stage automated recon pipeline: Subfinder → DNSx → HTTPx → GoWitness → Nuclei",
+    "Passive subdomain enumeration using multiple public sources via Subfinder",
+    "Active DNS resolution and wildcard filtering with DNSx",
+    "Concurrent HTTP/HTTPS probing with technology fingerprinting via HTTPx",
+    "Automated web screenshot capture with GoWitness",
+    "Vulnerability scanning with Nuclei templates (critical, high, medium severity)",
+    "Auto-generated interactive HTML report and structured JSON report",
+    "SQLite historical database for tracking new subdomains across runs",
+    "Telegram bot notifications with scan summary on completion",
+    "Session-based output directory with timestamps for each run"
+  ],
+  "publicApiSurface": [
+    "python3 scripts/recon_pipeline.py <domain>",
+    "ReconPipeline(target) — main class",
+    "ReconPipeline.run() — executes full pipeline",
+    "ReconPipeline.run_subfinder() — stage 1: subdomain enumeration",
+    "ReconPipeline.run_dnsx() — stage 2: DNS resolution",
+    "ReconPipeline.run_httpx() — stage 3: HTTP probing",
+    "ReconPipeline.run_gowitness() — stage 4: screenshot capture",
+    "ReconPipeline.run_nuclei() — stage 5: vulnerability scanning",
+    "ReconPipeline.generate_html_report() — produces HTML output",
+    "ReconPipeline.generate_json_report() — produces JSON output",
+    "ReconPipeline.send_telegram(new_subs) — sends Telegram notification",
+    "ReconPipeline.check_new_subdomains() — compares against SQLite history",
+    "config/config.json — pipeline configuration file"
+  ]
+}

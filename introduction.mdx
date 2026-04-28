@@ -1,0 +1,63 @@
+---
+title: "Bug Bounty Recon Pipeline: Automated Recon for Hunters"
+description: "Automated recon tool that chains Subfinder, DNSx, HTTPx, GoWitness, and Nuclei to discover subdomains, fingerprint live hosts, and scan for vulnerabilities."
+---
+
+Bug Bounty Recon Pipeline is an automated reconnaissance tool built for security researchers participating in bug bounty programs. It orchestrates five industry-standard tools — Subfinder, DNSx, HTTPx, GoWitness, and Nuclei — into a sequential pipeline that takes a target domain and produces a complete attack-surface picture, including subdomains, live hosts, screenshots, and known vulnerabilities.
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">
+    Run your first recon scan in minutes
+  </Card>
+  <Card title="Installation" icon="wrench" href="/installation/prerequisites">
+    Install all required tools and dependencies
+  </Card>
+  <Card title="Pipeline Stages" icon="diagram-project" href="/pipeline/overview">
+    Understand each stage of the recon pipeline
+  </Card>
+  <Card title="Configuration" icon="gear" href="/installation/configuration">
+    Configure Telegram alerts, timeouts, and tool settings
+  </Card>
+</CardGroup>
+
+## What the pipeline does
+
+When you run `python3 scripts/recon_pipeline.py example.com`, the pipeline executes these five stages in sequence:
+
+1. **Subfinder** — Passively enumerates subdomains from public CT logs, APIs, and other sources without generating detectable traffic
+2. **DNSx** — Actively resolves each subdomain to real IP addresses and filters out wildcards and phantom hosts
+3. **HTTPx** — Probes each resolved host over HTTP/HTTPS to identify live services, status codes, page titles, and technologies
+4. **GoWitness** — Captures screenshots of every live web interface for rapid visual triage
+5. **Nuclei** — Runs curated vulnerability templates (critical, high, and medium severity) against all live hosts
+
+After all stages complete, the pipeline generates an interactive HTML report, a structured JSON report, and optionally sends a Telegram notification with the scan summary.
+
+## Who this is for
+
+<CardGroup cols={2}>
+  <Card title="Bug bounty hunters" icon="bug">
+    Automate the recon phase of HackerOne, Bugcrowd, and Intigriti programs
+  </Card>
+  <Card title="Pentesters" icon="shield-halved">
+    Rapidly map external attack surface during engagements
+  </Card>
+  <Card title="Red teams" icon="crosshairs">
+    Enumerate assets during threat simulation exercises
+  </Card>
+  <Card title="Security researchers" icon="magnifying-glass">
+    Monitor targets over time and detect new subdomains
+  </Card>
+</CardGroup>
+
+<Warning>
+  Use this tool only on domains you have explicit written authorization to test. Unauthorized scanning may violate computer fraud laws and bug bounty program rules.
+</Warning>
+
+## Key features
+
+- Single-command execution: `python3 scripts/recon_pipeline.py <domain>`
+- Session-isolated output directories with timestamps — each run is independent
+- SQLite history database that tracks every subdomain across runs and flags new discoveries
+- Auto-download of Nuclei templates on first run
+- Per-tool timeout management to prevent indefinite blocking
+- Telegram bot integration for real-time alerts when scans complete

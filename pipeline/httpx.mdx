@@ -1,0 +1,144 @@
+---
+title: "Stage 3: HTTPx HTTP/HTTPS probing and fingerprinting"
+description: "HTTPx probes every resolved host for live HTTP and HTTPS services, capturing status codes, page titles, and technology stacks in alive.json and urls.txt."
+---
+
+HTTPx is the third stage of the pipeline. It takes the clean list of resolved hostnames from `domains_clean.txt` and probes each one over HTTP and HTTPS to determine which are actually serving web content. For every live host, HTTPx records the HTTP status code, page title, and detected technology stack. The results are written to `alive.json` as newline-delimited JSON, and the plain list of URLs is extracted to `urls.txt` — which both GoWitness and Nuclei use as their input. HTTPx runs with 100 concurrent threads by default, making this stage fast even for large host lists.
+
+## What the pipeline runs
+
+`run_httpx()` in `scripts/recon_pipeline.py` (line 122) executes the following command:
+
+```bash
+cat {clean_file} | ~/go/bin/httpx -json -silent -status-code -title -tech-detect -follow-redirects -timeout 5 -threads 100 > {alive_file}
+```
+
+- `cat {clean_file}` — pipes the contents of `domains_clean.txt` to HTTPx via stdin
+- `-json` — outputs one JSON object per live host
+- `-silent` — suppresses banner output
+- `-status-code` — includes the HTTP status code in each JSON object
+- `-title` — includes the page title in each JSON object
+- `-tech-detect` — fingerprints technologies (frameworks, servers, CMS, etc.)
+- `-follow-redirects` — follows HTTP redirects to the final destination URL
+- `-timeout 5` — per-request timeout of 5 seconds
+- `-threads 100` — 100 concurrent HTTP probing threads
+- `> {alive_file}` — redirects output to `alive.json` in the session directory
+
+The command runs with a **90-second pipeline timeout**.
+
+### HTTPx binary path
+
+The pipeline looks for HTTPx at a hardcoded path:
+
+```python
+# From scripts/recon_pipeline.py — line 18
+HTTPX_PATH = Path.home() / "go/bin/httpx"
+```
+
+This resolves to `~/go/bin/httpx` on the executing user's system. HTTPx is **not** called as `httpx` from `$PATH` — it must exist at exactly this location.
+
+<Warning>
+  If HTTPx is not found at `~/go/bin/httpx`, the pipeline command will fail. Verify with `ls -la ~/go/bin/httpx`. If you installed HTTPx with `go install`, it should be placed there automatically.
+</Warning>
+
+## Output files
+
+HTTPx produces two files in the session directory.
+
+### `alive.json`
+
+Newline-delimited JSON — one JSON object per live host. Example:
+
+```
+output/example.com_20250426_143000/alive.json
+```
+
+Example contents:
+
+```json
+{"url":"https://api.example.com","status_code":200,"title":"API Gateway","tech":["Nginx","Go"]}
+{"url":"https://mail.example.com","status_code":301,"title":"","tech":["Apache"]}
+{"url":"http://dev.example.com","status_code":403,"title":"Forbidden","tech":["React","Node.js"]}
+```
+
+Each object includes:
+
+| Field | Description |
+|-------|-------------|
+| `url` | Full URL including scheme (http or https) |
+| `status_code` | HTTP response status code |
+| `title` | Page `<title>` tag content |
+| `tech` | Array of detected technology names |
+
+After writing `alive.json`, the pipeline logs the host count:
+
+```
+✅ 24 hosts activos
+```
+
+### `urls.txt`
+
+A plain text list of URLs, one per line, extracted from `alive.json`. The pipeline generates this file by parsing each JSON line from `alive.json` and writing the `url` field:
+
+```python
+# From scripts/recon_pipeline.py — run_httpx(), lines 131–141
+urls = []
+with open(self.alive_file) as f:
+    for line in f:
+        try:
+            data = json.loads(line)
+            if 'url' in data:
+                urls.append(data['url'])
+        except:
+            pass
+with open(self.urls_file, 'w') as f:
+    f.write('\n'.join(urls))
+```
+
+Example contents:
+
+```
+https://api.example.com
+https://mail.example.com
+http://dev.example.com
+```
+
+Both `run_gowitness()` and `run_nuclei()` read `urls.txt` as their input. If `urls.txt` is empty or missing, those stages are skipped.
+
+## Failure behavior
+
+`run_httpx()` returns `False` if the HTTPx command fails or `alive.json` is not created. However, HTTPx is a non-fatal stage — if it fails, the pipeline continues and attempts to run GoWitness and Nuclei. With no `urls.txt`, those stages will also be skipped.
+
+## Configuration
+
+The following keys in `config/config.json` correspond to HTTPx settings:
+
+```json config/config.json
+{
+  "httpx": {
+    "timeout": 10,
+    "threads": 50,
+    "follow_redirects": true,
+    "status_code": true,
+    "title": true,
+    "tech_detect": true
+  }
+}
+```
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `timeout` | `10` | Per-request timeout in seconds. |
+| `threads` | `50` | Number of concurrent probing threads. |
+| `follow_redirects` | `true` | Follow HTTP redirects to the final URL. |
+| `status_code` | `true` | Include HTTP status codes in output. |
+| `title` | `true` | Extract and include page titles. |
+| `tech_detect` | `true` | Fingerprint technologies via response headers and body. |
+
+<Note>
+  The pipeline's hardcoded command uses `-threads 100` and `-timeout 5`, which may differ from the values in your `config.json`. The config keys document intended settings, but the pipeline does not currently inject them dynamically. To change the runtime values, edit the command string in `run_httpx()` directly.
+</Note>
+
+<Tip>
+  Reducing `-threads` helps on hosts with limited bandwidth or when the target program has rate-limiting rules. Start with 50 threads and adjust based on scan stability.
+</Tip>

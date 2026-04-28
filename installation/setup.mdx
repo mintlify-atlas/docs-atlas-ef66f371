@@ -1,0 +1,169 @@
+---
+title: "Install all tools and configure the recon pipeline"
+description: "Clone the repository, install the Python dependency, set up Go, install all five tool binaries, download Nuclei templates, and create your config.json."
+---
+
+This guide walks you through a complete installation of Bug Bounty Recon Pipeline from scratch. You'll clone the repository, install the Python dependency, set up Go and its binary path, install all five external tool binaries, and create a working configuration file. Follow the steps in order — later steps depend on earlier ones.
+
+<Warning>
+  Only run this pipeline against domains you have explicit written authorization to test. Unauthorized scanning may violate computer fraud laws and bug bounty program rules.
+</Warning>
+
+<Steps>
+  <Step title="Clone the repository">
+    Clone the repository and enter the project directory:
+
+    ```bash
+    git clone https://github.com/anaa-chun/bugbounty-recon-pipeline.git
+    cd bugbounty-recon-pipeline
+    ```
+  </Step>
+
+  <Step title="Install Python dependencies">
+    Install the required Python packages:
+
+    ```bash
+    pip3 install -r requirements.txt
+    ```
+
+    The only dependency is `requests>=2.28.0`, which the pipeline uses for Telegram notifications.
+  </Step>
+
+  <Step title="Install Go">
+    All five pipeline tool binaries are written in Go and installed via `go install`. If Go is not already on your system, install it now.
+
+    On Ubuntu/Debian:
+
+    ```bash
+    sudo apt-get update && sudo apt-get install -y golang-go
+    ```
+
+    <Note>
+      For other operating systems, or to install a specific Go version, download the installer from [go.dev/dl](https://go.dev/dl/).
+    </Note>
+  </Step>
+
+  <Step title="Add ~/go/bin to your PATH">
+    Go installs binaries to `~/go/bin`. Add this directory to your `PATH` so you can run the tools from any directory — and so the pipeline can find HTTPx at `~/go/bin/httpx`, the path it expects:
+
+    ```bash
+    echo 'export PATH=$PATH:$HOME/go/bin' >> ~/.bashrc
+    source ~/.bashrc
+    ```
+
+    If you use Zsh, replace `~/.bashrc` with `~/.zshrc`.
+  </Step>
+
+  <Step title="Install the ProjectDiscovery tools">
+    Install Subfinder, DNSx, HTTPx, and Nuclei using `go install`:
+
+    ```bash
+    # Subfinder — passive subdomain enumeration
+    go install -v github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest
+
+    # DNSx — DNS resolution and wildcard filtering
+    go install -v github.com/projectdiscovery/dnsx/cmd/dnsx@latest
+
+    # HTTPx — HTTP/HTTPS probing and tech fingerprinting
+    go install -v github.com/projectdiscovery/httpx/cmd/httpx@latest
+
+    # Nuclei — vulnerability scanning with templates
+    go install -v github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest
+    ```
+
+    Each command downloads, compiles, and places the binary in `~/go/bin/`.
+  </Step>
+
+  <Step title="Install GoWitness">
+    Install GoWitness for automated web screenshots:
+
+    ```bash
+    go install github.com/sensepost/gowitness@latest
+    ```
+  </Step>
+
+  <Step title="Download Nuclei templates">
+    Nuclei uses community-maintained templates to detect vulnerabilities. The pipeline automatically downloads them on the first run if they are not already present. To download them manually instead:
+
+    ```bash
+    nuclei -update-templates
+    ```
+
+    <Tip>
+      Run `nuclei -update-templates` periodically to pull in the latest templates and maximize vulnerability coverage.
+    </Tip>
+  </Step>
+
+  <Step title="Create your configuration file">
+    Copy the example configuration file to create your active config:
+
+    ```bash
+    cp config/config.example.json config/config.json
+    ```
+
+    Open `config/config.json` in your editor and configure it for your needs. At minimum, decide whether to enable Telegram notifications:
+
+    ```json
+    {
+      "telegram": {
+        "bot_token": "YOUR_BOT_TOKEN",
+        "chat_id": "YOUR_CHAT_ID",
+        "enabled": true
+      }
+    }
+    ```
+
+    If you don't use Telegram, leave `"enabled": false` and the pipeline will run without sending notifications.
+
+    <Note>
+      The script reads `config/config.json`. If the file is missing or contains errors, the pipeline falls back to `{"telegram": {"enabled": false}}` and continues with all other defaults.
+    </Note>
+
+    See the [configuration reference](/installation/configuration) for a full description of every available setting.
+  </Step>
+
+  <Step title="(Optional) Configure Subfinder API keys">
+    Subfinder discovers subdomains from passive public sources. You can significantly increase subdomain coverage by providing API keys from services such as Shodan, Censys, and SecurityTrails.
+
+    Create the Subfinder provider config file:
+
+    ```bash
+    mkdir -p ~/.config/subfinder/
+    nano ~/.config/subfinder/provider-config.yaml
+    ```
+
+    Consult the [Subfinder post-installation instructions](https://github.com/projectdiscovery/subfinder#post-installation-instructions) for the full list of supported providers and the file format.
+  </Step>
+</Steps>
+
+## Verify the installation
+
+After completing all steps, confirm every tool is accessible:
+
+```bash
+for tool in subfinder dnsx httpx gowitness nuclei; do
+  if command -v "$tool" &> /dev/null; then
+    echo "✅ $tool found: $(command -v $tool)"
+  else
+    echo "❌ $tool NOT found"
+  fi
+done
+```
+
+Confirm HTTPx is at the path the pipeline hardcodes:
+
+```bash
+ls -la ~/go/bin/httpx
+```
+
+If any tool shows as not found, re-run its `go install` command and ensure `~/go/bin` is on your `PATH`.
+
+## Next steps
+
+With installation complete, run your first scan:
+
+```bash
+python3 scripts/recon_pipeline.py example.com
+```
+
+Replace `example.com` with an authorized target domain. For the full quickstart walkthrough, see [Get started with Bug Bounty Recon Pipeline](/quickstart).

@@ -1,0 +1,118 @@
+---
+title: "SQLite history database for cross-run subdomain tracking"
+description: "output/history.db tracks every subdomain seen across all pipeline runs per domain, enabling detection of newly appearing subdomains on repeat scans."
+---
+
+The pipeline maintains a SQLite database at `output/history.db` to record every subdomain it has ever seen for a given target domain. On each run, after Subfinder completes, the pipeline compares the current subdomain list against the database to identify subdomains that have not been seen before. These new subdomains are logged and included in the Telegram notification. This makes the pipeline useful for continuous monitoring: run it on a schedule, and it will alert you whenever new assets appear on a target.
+
+## File location
+
+```
+output/history.db
+```
+
+The database is created automatically on the first pipeline run by `init_database()` in `scripts/recon_pipeline.py` (line 58). It persists across all subsequent runs for all domains — you do not need to create or configure it manually.
+
+<Warning>
+  `output/history.db` is shared across all pipeline runs and all target domains. Do not delete it unless you want to reset subdomain tracking entirely. Deleting it causes the next run to treat all discovered subdomains as new.
+</Warning>
+
+## Schema
+
+```sql
+CREATE TABLE IF NOT EXISTS subdomains (
+    domain    TEXT,
+    subdomain TEXT,
+    first_seen TEXT,
+    last_seen  TEXT,
+    UNIQUE(domain, subdomain)
+)
+```
+
+| Column | Description |
+|--------|-------------|
+| `domain` | The target domain passed to the pipeline (e.g., `example.com`). |
+| `subdomain` | A single subdomain discovered by Subfinder (e.g., `api.example.com`). |
+| `first_seen` | ISO 8601 timestamp of the first time this subdomain was seen for this domain. |
+| `last_seen` | ISO 8601 timestamp of the most recent time this subdomain was seen. |
+
+The `UNIQUE(domain, subdomain)` constraint ensures each domain/subdomain pair appears only once.
+
+## How new subdomain detection works
+
+`check_new_subdomains()` in `scripts/recon_pipeline.py` (line 177) runs after all five pipeline stages complete, before report generation. It follows these steps:
+
+1. **Read the current subdomain list** from `subdomains.txt` into a Python set.
+2. **Query the database** for all subdomains already known for the target domain:
+   ```python
+   cursor.execute("SELECT subdomain FROM subdomains WHERE domain = ?", (self.domain,))
+   known = {row[0] for row in cursor.fetchall()}
+   ```
+3. **Compute the difference** — subdomains in the current set but not in the known set are considered new:
+   ```python
+   new_subs = current - known
+   ```
+4. **Insert new subdomains** with `INSERT OR REPLACE`, setting both `first_seen` and `last_seen` to the current ISO timestamp:
+   ```python
+   now = datetime.now().isoformat()
+   for sub in new_subs:
+       cursor.execute(
+           "INSERT OR REPLACE INTO subdomains (domain, subdomain, first_seen, last_seen) VALUES (?, ?, ?, ?)",
+           (self.domain, sub, now, now)
+       )
+   ```
+5. **Return the set of new subdomains**, which the pipeline uses in the Telegram notification and log output.
+
+### `INSERT OR REPLACE` behavior
+
+When the pipeline re-encounters a subdomain it has already seen, the `UNIQUE(domain, subdomain)` constraint triggers a replace. Because both `first_seen` and `last_seen` are set to the current time on every `INSERT OR REPLACE`, re-encountered subdomains will have their `first_seen` overwritten.
+
+<Note>
+  The current implementation sets both `first_seen` and `last_seen` on every insert — including for subdomains being inserted for the first time. For subdomains being re-inserted (already in the database), `INSERT OR REPLACE` deletes the old row and inserts a new one, resetting `first_seen` to the current time. If preserving the original `first_seen` date is important to you, use `INSERT OR IGNORE` instead and update `last_seen` separately with an `UPDATE` statement.
+</Note>
+
+## Querying the database manually
+
+Open the database with the `sqlite3` command-line tool:
+
+```bash
+sqlite3 output/history.db
+```
+
+### Useful queries
+
+List all tracked subdomains for a domain, ordered by when they were first seen:
+
+```sql
+SELECT subdomain, first_seen, last_seen
+FROM subdomains
+WHERE domain = 'example.com'
+ORDER BY first_seen;
+```
+
+Find subdomains first seen after a specific date:
+
+```sql
+SELECT subdomain, first_seen
+FROM subdomains
+WHERE domain = 'example.com'
+  AND first_seen > '2025-01-01';
+```
+
+Count how many subdomains have been tracked per domain:
+
+```sql
+SELECT domain, COUNT(*) AS count
+FROM subdomains
+GROUP BY domain;
+```
+
+Exit the `sqlite3` shell:
+
+```sql
+.quit
+```
+
+<Tip>
+  You can also query `history.db` from Python or any SQLite-compatible tool. The database file is a standard SQLite3 file with no custom extensions or encryption.
+</Tip>

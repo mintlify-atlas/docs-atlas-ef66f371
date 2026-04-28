@@ -1,0 +1,81 @@
+---
+title: "Best practices for safe and effective recon scanning"
+description: "Guidance on scope verification, rate limiting, result validation, output management, and keeping the Bug Bounty Recon Pipeline toolchain up to date."
+---
+
+Running an automated recon pipeline efficiently and responsibly requires attention to authorization, tool configuration, and result handling. These practices help you avoid legal issues, reduce noise in your findings, and keep your toolchain effective over time.
+
+<Warning>
+  Only scan domains you have explicit written authorization to test. Unauthorized scanning can violate computer fraud laws and result in permanent bans from bug bounty programs.
+</Warning>
+
+<AccordionGroup>
+  <Accordion title="Scope and authorization">
+    Before running any scan:
+
+    - Confirm the target domain is listed in the program's **in-scope** assets
+    - Read the program rules — some programs prohibit automated scanning or require prior notification
+    - Never scan wildcard scope (`*.example.com`) without understanding what's actually covered
+    - Keep records of your authorization in case you need to demonstrate it
+
+    If you're unsure whether a subdomain is in scope, don't scan it. Err on the side of caution.
+  </Accordion>
+
+  <Accordion title="Rate limiting and performance">
+    The default configuration is aggressive. Tune it based on your connection and the target's tolerance:
+
+    - **Large targets (500+ subdomains):** run with `nohup` or inside `tmux` to avoid interruptions
+    - **`httpx.threads`** (default: 50) — lower this on slow connections or sensitive targets
+    - **`nuclei.concurrency`** (default: 25) — reduce on low-bandwidth links to avoid timeout-induced false positives
+    - **`nuclei.rate_limit`** (default: 150) — lower this for targets that enforce strict rate limits
+    - **`subfinder.rate_limit`** (default: 10) — controls passive enumeration request rate
+
+    Overly aggressive scanning can trigger WAFs, get your IP blocked, or violate program rules.
+  </Accordion>
+
+  <Accordion title="Reviewing Nuclei results">
+    Nuclei is powerful but produces false positives. Before reporting any finding:
+
+    - Open the original URL and verify the behavior described by the template
+    - Check the `template-id` field in `vulnerabilities.json` to understand exactly what was detected
+    - Reproduce the finding manually in a browser or with `curl`
+    - Do not submit automated scan output directly as a bug report — programs expect manual verification
+
+    Submitting false positives wastes program triagers' time and damages your reputation.
+  </Accordion>
+
+  <Accordion title="Managing output files">
+    The `output/` directory accumulates data with every scan:
+
+    - Periodically delete old session directories (`output/<domain>_<timestamp>/`) to free disk space
+    - Archive HTML reports before deleting sessions — they're self-contained and easy to share
+    - **Never delete `output/history.db`** — this is your historical subdomain record; losing it means losing the ability to detect new assets on future runs
+    - The JSON reports in `output/json/` are safe to archive or import into external tools
+  </Accordion>
+
+  <Accordion title="Keeping tools up to date">
+    Update Nuclei templates regularly to catch the latest known vulnerabilities:
+
+    ```bash
+    nuclei -update-templates
+    ```
+
+    Update the Go binaries periodically for performance improvements and bug fixes:
+
+    ```bash
+    go install -v github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest
+    go install -v github.com/projectdiscovery/dnsx/cmd/dnsx@latest
+    go install -v github.com/projectdiscovery/httpx/cmd/httpx@latest
+    go install -v github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest
+    go install github.com/sensepost/gowitness@latest
+    ```
+  </Accordion>
+
+  <Accordion title="Securing your configuration">
+    Your `config/config.json` may contain a Telegram bot token. Protect it:
+
+    - The file is already listed in `.gitignore` — verify this before pushing to any repository
+    - Never paste your `bot_token` in public channels, issues, or pull requests
+    - If your token is accidentally exposed, revoke it immediately via [@BotFather](https://t.me/BotFather) and generate a new one
+  </Accordion>
+</AccordionGroup>

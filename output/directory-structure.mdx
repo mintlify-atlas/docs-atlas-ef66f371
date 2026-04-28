@@ -1,0 +1,76 @@
+---
+title: "Output directory layout and per-session file structure"
+description: "Every pipeline run auto-creates a timestamped session directory and writes report, log, and screenshot files to fixed subdirectories under output/."
+---
+
+The pipeline writes all output under a single `output/` root directory, which is created automatically on the first run. Within that root, fixed subdirectories hold HTML reports, JSON reports, logs, and screenshots. Each pipeline run also creates a dedicated session directory named after the target domain and a timestamp, containing the raw intermediate files produced by each tool. Understanding this layout helps you locate results, clean up old runs, and integrate pipeline output with other tools.
+
+<Note>
+  The `output/` directory and all session directories are listed in `.gitignore`. This prevents you from accidentally committing target data, scan results, or screenshots to your repository.
+</Note>
+
+## Directory tree
+
+```
+output/
+├── html/
+│   └── report_<domain>_<timestamp>.html
+├── json/
+│   └── report_<domain>_<timestamp>.json
+├── logs/
+│   └── pipeline_<timestamp>.log
+├── screenshots/
+│   └── <domain>_<timestamp>/
+│       ├── https_sub1.example.com.jpeg
+│       └── https_sub2.example.com.png
+├── history.db
+└── <domain>_<timestamp>/
+    ├── subdomains.txt
+    ├── resolved.txt
+    ├── domains_clean.txt
+    ├── alive.json
+    ├── urls.txt
+    └── vulnerabilities.json
+```
+
+## Directory and file reference
+
+| Path | Description |
+|------|-------------|
+| `output/` | Root output directory. Created automatically when the pipeline runs for the first time. |
+| `output/html/` | HTML reports, one per pipeline run. Filename pattern: `report_<domain>_<timestamp>.html`. |
+| `output/json/` | JSON reports, one per pipeline run. Filename pattern: `report_<domain>_<timestamp>.json`. |
+| `output/logs/` | Execution logs, one per pipeline run. Filename pattern: `pipeline_<timestamp>.log`. Each log captures timestamped entries for every pipeline step at `INFO` level, written simultaneously to the log file and to stdout. |
+| `output/screenshots/` | Root screenshots directory. GoWitness writes captures into per-session subdirectories within this directory. |
+| `output/screenshots/<domain>_<timestamp>/` | Per-session screenshot directory. Contains JPEG and PNG files captured by GoWitness, one image per live URL. |
+| `output/history.db` | SQLite database that tracks every subdomain seen across all pipeline runs, per domain. Used to detect new subdomains on repeat scans. See [History database](/output/history-database) for details. |
+| `output/<domain>_<timestamp>/` | Per-session working directory. Created at the start of each run. Contains the raw intermediate files passed between pipeline stages. |
+| `output/<domain>_<timestamp>/subdomains.txt` | Raw Subfinder output. One subdomain per line. |
+| `output/<domain>_<timestamp>/resolved.txt` | DNSx output. Each line contains a subdomain and its resolved IP address. |
+| `output/<domain>_<timestamp>/domains_clean.txt` | Cleaned hostname list. Derived from `resolved.txt` by extracting only the hostname (first token per line). Used as input for HTTPx. |
+| `output/<domain>_<timestamp>/alive.json` | HTTPx JSONL output. One JSON object per live HTTP/HTTPS host, containing `url`, `status_code`, `title`, and `tech`. |
+| `output/<domain>_<timestamp>/urls.txt` | Plain URL list extracted from `alive.json`. One URL per line. Used as input for both GoWitness and Nuclei. |
+| `output/<domain>_<timestamp>/vulnerabilities.json` | Nuclei JSONL output. One JSON object per finding, containing `template-id`, `info.name`, `info.severity`, and `host`. Empty or absent if Nuclei found nothing. |
+
+## Filename timestamp format
+
+All timestamped filenames use the format `YYYYMMDD_HHMMSS`, generated at object instantiation time:
+
+```python
+# From scripts/recon_pipeline.py — __init__(), line 24
+self.timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+```
+
+This means all files from a single pipeline run share the same timestamp, making it easy to match reports, logs, and session directories to a specific execution.
+
+## Multiple runs
+
+Each run creates a new session directory and new report/log files — previous runs are not overwritten. Over time, `output/` accumulates one session directory, one HTML report, one JSON report, and one log file per run. Remove old session directories manually when you no longer need them:
+
+```bash
+rm -rf output/example.com_20250426_143000/
+```
+
+<Warning>
+  Do not delete `output/history.db`. It is shared across all runs and contains the subdomain history used to detect new assets. Deleting it resets subdomain tracking — the next run will treat all subdomains as new.
+</Warning>

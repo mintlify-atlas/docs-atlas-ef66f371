@@ -1,0 +1,100 @@
+---
+title: "Stage 4: GoWitness automated web screenshot capture"
+description: "GoWitness takes screenshots of every live web interface from urls.txt and saves them as JPEG and PNG files for rapid visual triage of the attack surface."
+---
+
+GoWitness is the fourth stage of the pipeline. It takes the list of live URLs from `urls.txt` and renders each one in a headless browser, capturing a screenshot of what the page looks like. Screenshots allow you to visually triage dozens or hundreds of web interfaces at once — quickly identifying login portals, admin panels, exposed services, error pages, and other high-value targets without visiting each URL manually. GoWitness saves each screenshot as a JPEG or PNG file in a session-specific directory under `output/screenshots/`.
+
+## What the pipeline runs
+
+`run_gowitness()` in `scripts/recon_pipeline.py` (line 145) first checks that `urls.txt` exists and is not empty before running:
+
+```bash
+gowitness scan file -f {urls_file} -s {screenshot_dir} --threads 10 --timeout 8 --write-none
+```
+
+- `scan file` — GoWitness subcommand that reads URLs from a file
+- `-f {urls_file}` — reads target URLs from `urls.txt`
+- `-s {screenshot_dir}` — writes screenshot files to `output/screenshots/<domain>_<timestamp>/`
+- `--threads 10` — 10 concurrent screenshot threads
+- `--timeout 8` — per-URL browser timeout of 8 seconds
+- `--write-none` — does not write a GoWitness SQLite database, only screenshot files
+
+The command runs with a **180-second pipeline timeout**.
+
+## Input
+
+GoWitness reads from `urls.txt` — the plain-text URL list written by `run_httpx()`. If `urls.txt` does not exist or is empty, `run_gowitness()` logs a warning and returns `False` without running GoWitness:
+
+```python
+# From scripts/recon_pipeline.py — run_gowitness(), lines 147–149
+if not self.urls_file.exists() or self.urls_file.stat().st_size == 0:
+    self.log.warning("No URLs")
+    return False
+```
+
+## Output
+
+GoWitness saves screenshot files to a session-specific directory:
+
+```
+output/screenshots/example.com_20250426_143000/
+```
+
+Files are saved as `.jpeg` and `.png` depending on the page content and GoWitness's rendering behavior. After the command completes, the pipeline counts the screenshots by globbing for both extensions:
+
+```python
+# From scripts/recon_pipeline.py — run_gowitness(), line 154
+count = len(list(self.screenshot_dir.glob("*.jpeg"))) + len(list(self.screenshot_dir.glob("*.png")))
+self.log.info(f"✅ Screenshots: {self.screenshot_dir} ({count} capturas)")
+```
+
+The screenshot count and directory path are also included in the HTML report, JSON report, and Telegram notification.
+
+## Failure behavior
+
+GoWitness is a **non-fatal stage**. `run_gowitness()` returns `True` as long as the screenshot directory exists after the command runs — even if GoWitness itself exited with an error:
+
+```python
+# From scripts/recon_pipeline.py — run_gowitness(), lines 153–158
+if self.screenshot_dir.exists():
+    count = len(list(self.screenshot_dir.glob("*.jpeg"))) + len(list(self.screenshot_dir.glob("*.png")))
+    self.log.info(f"✅ Screenshots: {self.screenshot_dir} ({count} capturas)")
+    return True
+self.log.info(f"✅ Screenshots: {self.screenshot_dir}")
+return True
+```
+
+If GoWitness fails entirely and creates no files, the pipeline continues, and the screenshot count in reports will be zero.
+
+<Note>
+  GoWitness requires a working display environment for headless rendering. On headless servers, you may need `xvfb` or a similar virtual framebuffer. If screenshots are consistently empty or GoWitness errors with display-related messages, install `xvfb-run` and prepend it to the GoWitness command.
+</Note>
+
+## Configuration
+
+The following keys in `config/config.json` correspond to GoWitness settings:
+
+```json config/config.json
+{
+  "gowitness": {
+    "threads": 4,
+    "timeout": 10,
+    "resolution": "1920x1080"
+  }
+}
+```
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `threads` | `4` | Number of concurrent screenshot threads. |
+| `timeout` | `10` | Per-URL browser render timeout in seconds. |
+| `resolution` | `"1920x1080"` | Viewport resolution for screenshot rendering. |
+
+<Note>
+  The pipeline's hardcoded command uses `--threads 10` and `--timeout 8`, which may differ from your `config.json` values. The config keys document intended settings, but the pipeline does not currently inject them dynamically into the command. To change the runtime behavior, edit the command in `run_gowitness()` directly.
+</Note>
+
+<Tip>
+  After the scan, browse the screenshots directory sorted by file size. The largest screenshots tend to correspond to the most content-rich pages — often more interesting targets than bare error pages or blank redirects.
+</Tip>

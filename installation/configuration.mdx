@@ -1,0 +1,191 @@
+---
+title: "Full config.json reference for Bug Bounty Recon Pipeline"
+description: "Complete reference for config/config.json: Telegram bot, Subfinder sources, DNSx resolver, HTTPx threads, GoWitness resolution, and Nuclei severity settings."
+---
+
+The pipeline reads its settings from `config/config.json` at startup. This file controls every aspect of pipeline behavior — Telegram notifications, per-tool timeouts and concurrency, DNS resolution, screenshot resolution, vulnerability severity filters, and output formats. Start by copying the example file and then adjusting values to suit your target and machine resources.
+
+```bash
+cp config/config.example.json config/config.json
+```
+
+<Note>
+  The script always reads `config/config.json`, not `config/config.example.json`. If `config/config.json` is missing or contains a JSON parse error, the pipeline falls back to `{"telegram": {"enabled": false}}` and runs with built-in defaults for every other setting.
+</Note>
+
+## Full example
+
+```json
+{
+  "telegram": {
+    "bot_token": "",
+    "chat_id": "",
+    "enabled": true
+  },
+  "subfinder": {
+    "sources": ["all"],
+    "timeout": 30,
+    "rate_limit": 10
+  },
+  "dnsx": {
+    "resolver": "8.8.8.8",
+    "wildcard_filter": true
+  },
+  "httpx": {
+    "timeout": 10,
+    "threads": 50,
+    "follow_redirects": true,
+    "status_code": true,
+    "title": true,
+    "tech_detect": true
+  },
+  "gowitness": {
+    "threads": 4,
+    "timeout": 10,
+    "resolution": "1920x1080"
+  },
+  "nuclei": {
+    "templates": "latest",
+    "severity": "critical,high,medium",
+    "rate_limit": 150,
+    "concurrency": 25
+  },
+  "output": {
+    "save_json": true,
+    "save_html": true,
+    "notify_new_subdomains": true
+  }
+}
+```
+
+## telegram
+
+Controls the optional Telegram notification sent when a scan completes. The notification includes a summary of subdomain counts, live hosts, vulnerabilities, screenshots, and any new subdomains detected since the previous run.
+
+<ParamField body="bot_token" type="string">
+  Your Telegram bot API token. Obtain this from [@BotFather](https://t.me/BotFather) when you create a bot. Keep this value out of version control — `config/config.json` is excluded by the project's `.gitignore`.
+</ParamField>
+
+<ParamField body="chat_id" type="string">
+  The Telegram chat ID where the pipeline sends notifications. To find your chat ID, send a message to your bot and then call `https://api.telegram.org/bot<YOUR_TOKEN>/getUpdates`.
+</ParamField>
+
+<ParamField body="enabled" type="boolean" default="true">
+  Set to `false` to disable Telegram notifications entirely. When disabled, the pipeline runs normally but does not attempt to contact the Telegram API. If you do not have a bot configured, set this to `false`.
+</ParamField>
+
+## subfinder
+
+Controls passive subdomain enumeration in stage 1 of the pipeline.
+
+<ParamField body="sources" type="string[]" default='["all"]'>
+  List of subdomain enumeration sources for Subfinder to query. The default `["all"]` uses every available passive source. You can restrict this to a subset of sources if needed — see the [Subfinder documentation](https://github.com/projectdiscovery/subfinder) for the full list of source names.
+</ParamField>
+
+<ParamField body="timeout" type="number" default="30">
+  Maximum time in seconds that Subfinder waits for responses from any single source before moving on.
+</ParamField>
+
+<ParamField body="rate_limit" type="number" default="10">
+  Maximum number of HTTP requests per second that Subfinder sends to external sources. Reduce this value if you encounter rate-limit errors from API providers.
+</ParamField>
+
+<Tip>
+  To maximize subdomain coverage, configure API keys from providers like Shodan, Censys, and SecurityTrails in `~/.config/subfinder/provider-config.yaml`. More API keys mean more results from the `["all"]` sources setting.
+</Tip>
+
+## dnsx
+
+Controls DNS resolution and wildcard filtering in stage 2 of the pipeline.
+
+<ParamField body="resolver" type="string" default='"8.8.8.8"'>
+  IP address of the DNS resolver to use for subdomain resolution. The default is Google's public DNS. You can change this to any resolver you trust, such as `"1.1.1.1"` (Cloudflare) or an internal resolver.
+</ParamField>
+
+<ParamField body="wildcard_filter" type="boolean" default="true">
+  When `true`, DNSx detects and removes wildcard DNS responses from the resolved subdomain list. Wildcard DNS records cause every subdomain to resolve to the same IP, producing false positives. Leave this enabled unless you have a specific reason to disable it.
+</ParamField>
+
+## httpx
+
+Controls HTTP/HTTPS probing and tech fingerprinting in stage 3 of the pipeline.
+
+<ParamField body="timeout" type="number" default="10">
+  Per-request timeout in seconds. Requests that exceed this limit are abandoned. Lower this value on slow networks to avoid long hangs; increase it if you see excessive timeouts on legitimate hosts.
+</ParamField>
+
+<ParamField body="threads" type="number" default="50">
+  Number of concurrent HTTP probe threads. Higher values speed up probing but increase CPU, memory, and network load. Reduce this on resource-constrained machines or when scanning targets with strict rate limits.
+</ParamField>
+
+<ParamField body="follow_redirects" type="boolean" default="true">
+  When `true`, HTTPx follows HTTP redirects and records the final destination URL. Disable this if you need to detect redirect chains explicitly.
+</ParamField>
+
+<ParamField body="status_code" type="boolean" default="true">
+  When `true`, HTTPx includes the HTTP response status code in the output for each host. This data appears in the HTML and JSON reports.
+</ParamField>
+
+<ParamField body="title" type="boolean" default="true">
+  When `true`, HTTPx extracts and records the HTML `<title>` element from each response. Titles provide a quick visual identification of services in reports.
+</ParamField>
+
+<ParamField body="tech_detect" type="boolean" default="true">
+  When `true`, HTTPx fingerprints web technologies (frameworks, servers, CMS platforms, etc.) from response headers and body content. This data appears in the HTML and JSON reports.
+</ParamField>
+
+## gowitness
+
+Controls automated web screenshot capture in stage 4 of the pipeline.
+
+<ParamField body="threads" type="number" default="4">
+  Number of concurrent screenshot threads. Each thread controls a headless browser instance, so higher values significantly increase memory usage. Start with the default and raise it only on machines with ample RAM.
+</ParamField>
+
+<ParamField body="timeout" type="number" default="10">
+  Maximum time in seconds to wait for a page to load before capturing (or skipping) the screenshot. Pages that exceed this timeout are skipped.
+</ParamField>
+
+<ParamField body="resolution" type="string" default='"1920x1080"'>
+  Viewport resolution for screenshots, in `"WIDTHxHEIGHT"` format. The default produces full HD screenshots. Change this if you need smaller file sizes or a different aspect ratio.
+</ParamField>
+
+## nuclei
+
+Controls vulnerability scanning in stage 5 of the pipeline.
+
+<ParamField body="templates" type="string" default='"latest"'>
+  Nuclei template set to use. The default `"latest"` uses the most recently downloaded templates. Nuclei templates are stored in `~/nuclei-templates/` and can be updated with `nuclei -update-templates`.
+</ParamField>
+
+<ParamField body="severity" type="string" default='"critical,high,medium"'>
+  Comma-separated list of severity levels to scan for. Valid values are `critical`, `high`, `medium`, `low`, and `info`. The default skips `low` and `info` findings to reduce noise. Add or remove severity levels to adjust the signal-to-noise ratio for your workflow.
+</ParamField>
+
+<ParamField body="rate_limit" type="number" default="150">
+  Maximum number of Nuclei requests per second across all templates and hosts. Reduce this if you encounter false positives caused by request timeouts, or if your target has strict rate limiting.
+</ParamField>
+
+<ParamField body="concurrency" type="number" default="25">
+  Number of templates to execute concurrently. Higher concurrency speeds up scanning but increases the chance of timeout-related false positives on slow or rate-limited targets. Reduce this on bandwidth-limited connections.
+</ParamField>
+
+<Warning>
+  Always review Nuclei findings manually before reporting them as vulnerabilities. False positives can occur, especially when scanning targets with rate limiting or non-standard HTTP behavior.
+</Warning>
+
+## output
+
+Controls which report formats the pipeline generates after each run.
+
+<ParamField body="save_json" type="boolean" default="true">
+  When `true`, the pipeline writes a structured JSON report to `output/json/report_<domain>_<timestamp>.json`. This file contains all subdomains, live host data, and vulnerability findings in a machine-readable format suitable for integration with other tools.
+</ParamField>
+
+<ParamField body="save_html" type="boolean" default="true">
+  When `true`, the pipeline generates an interactive HTML report at `output/html/report_<domain>_<timestamp>.html`. The HTML report is self-contained and can be opened directly in any browser or shared without a web server.
+</ParamField>
+
+<ParamField body="notify_new_subdomains" type="boolean" default="true">
+  When `true`, the pipeline compares the current run's subdomains against the SQLite history database (`output/history.db`) and includes a list of newly discovered subdomains in the Telegram notification. This is most useful when running the pipeline on a recurring schedule to track asset changes over time.
+</ParamField>

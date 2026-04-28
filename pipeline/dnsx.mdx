@@ -1,0 +1,108 @@
+---
+title: "Stage 2: DNSx active DNS resolution and wildcard filtering"
+description: "DNSx resolves each subdomain from Subfinder to a real IP address, filters out wildcards and phantom hosts, and writes domains_clean.txt for HTTPx."
+---
+
+DNSx is the second stage of the pipeline. It takes the full list of candidate subdomains from `subdomains.txt` and performs active DNS resolution to confirm which ones actually map to real IP addresses. Subdomains that return no DNS answer — including wildcard entries and phantom hosts that exist in certificate transparency logs but have been decommissioned — are silently dropped. The result is a filtered list of hostnames that are worth probing with HTTPx. If DNSx fails, the pipeline aborts, because there is no reliable host list for the remaining stages to work with.
+
+## What the pipeline runs
+
+`run_dnsx()` in `scripts/recon_pipeline.py` (line 106) executes the following command:
+
+```bash
+dnsx -l {subs_file} -a -resp -silent -o {resolved_file}
+```
+
+- `-l {subs_file}` — reads subdomains from `subdomains.txt`
+- `-a` — queries for A records (IPv4 addresses)
+- `-resp` — includes the resolved IP addresses in the output alongside each hostname
+- `-silent` — suppresses banner output
+- `-o {resolved_file}` — writes results to `resolved.txt` in the session directory
+
+The command runs with a **90-second timeout**.
+
+## Output files
+
+DNSx produces two files in the session directory.
+
+### `resolved.txt`
+
+The raw DNSx output. Each line contains a hostname followed by its resolved IP address:
+
+```
+output/example.com_20250426_143000/resolved.txt
+```
+
+Example contents:
+
+```
+api.example.com [93.184.216.34]
+mail.example.com [93.184.216.35]
+dev.example.com [10.0.0.1]
+```
+
+### `domains_clean.txt`
+
+A post-processed file containing only the hostnames, with IP addresses stripped. The pipeline generates this file by reading each line of `resolved.txt`, splitting on whitespace, and taking the first field:
+
+```python
+# From scripts/recon_pipeline.py — run_dnsx(), lines 111–117
+clean = []
+with open(self.resolved_file) as f:
+    for line in f:
+        if line.strip():
+            clean.append(line.split()[0])
+with open(self.clean_file, 'w') as f:
+    f.write('\n'.join(clean))
+```
+
+Example contents of `domains_clean.txt`:
+
+```
+api.example.com
+mail.example.com
+dev.example.com
+```
+
+HTTPx reads `domains_clean.txt` — not `resolved.txt` — as its input. Stripping IPs ensures HTTPx receives clean hostnames it can probe over HTTP/HTTPS.
+
+After writing `domains_clean.txt`, the pipeline logs the count:
+
+```
+✅ 31 resueltos
+```
+
+## Failure behavior
+
+`run_dnsx()` returns `False` — aborting the entire pipeline — if either of these conditions is true:
+
+- The `dnsx` command exits with a non-zero return code
+- `resolved.txt` does not exist after the command completes
+
+If the pipeline aborts here, `run()` logs `❌ DNSx falló` and no further stages execute. No reports are generated.
+
+<Warning>
+  DNSx sends real DNS queries to public resolvers. Ensure your environment has outbound DNS access on UDP/TCP port 53. Firewalls or split-horizon DNS configurations may cause unexpected resolution failures.
+</Warning>
+
+## Configuration
+
+The following keys in `config/config.json` correspond to DNSx settings:
+
+```json config/config.json
+{
+  "dnsx": {
+    "resolver": "8.8.8.8",
+    "wildcard_filter": true
+  }
+}
+```
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `resolver` | `"8.8.8.8"` | DNS resolver to use for queries. |
+| `wildcard_filter` | `true` | Filters out subdomains that resolve due to wildcard DNS records. |
+
+<Note>
+  The `resolver` and `wildcard_filter` config values document your intended DNSx configuration, but the pipeline's `run_dnsx()` method does not currently inject them into the command-line arguments. The command always uses the system default resolver unless you modify the pipeline script directly.
+</Note>

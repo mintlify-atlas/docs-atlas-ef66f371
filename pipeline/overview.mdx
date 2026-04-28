@@ -1,0 +1,137 @@
+---
+title: "Pipeline overview: five stages from domain to findings"
+description: "Learn how Bug Bounty Recon Pipeline chains Subfinder, DNSx, HTTPx, GoWitness, and Nuclei into a single automated workflow that maps a target's full attack surface."
+---
+
+Bug Bounty Recon Pipeline runs five tools in strict sequence: Subfinder discovers subdomains, DNSx confirms which ones resolve to real IPs, HTTPx identifies live HTTP/HTTPS hosts, GoWitness captures screenshots of every web interface, and Nuclei scans for known vulnerabilities. Each stage consumes the output of the stage before it, so the pipeline always narrows from a broad list of candidate subdomains down to a prioritized set of verified findings. When all five stages complete, the pipeline writes an HTML report, a JSON report, and — if configured — sends a Telegram notification summarizing the run.
+
+## Pipeline flow
+
+```
+Subfinder → DNSx → HTTPx → GoWitness → Nuclei
+                     ↓
+             SQLite History DB
+                     ↓
+          HTML Report + JSON Report
+          Telegram Notification
+```
+
+The pipeline is implemented in `scripts/recon_pipeline.py` as a `ReconPipeline` class. The entry point is the `run()` method, which calls each stage in order:
+
+```python
+run_subfinder()   # Stage 1 — subdomain enumeration
+run_dnsx()        # Stage 2 — DNS resolution
+run_httpx()       # Stage 3 — HTTP probing
+run_gowitness()   # Stage 4 — screenshot capture
+run_nuclei()      # Stage 5 — vulnerability scanning
+```
+
+After the five stages, `run()` calls `check_new_subdomains()`, `generate_html_report()`, `generate_json_report()`, and `send_telegram()`.
+
+## Data flow between stages
+
+Each stage writes one or more files to the session directory. The next stage reads those files as input.
+
+| Stage | Reads | Writes |
+|-------|-------|--------|
+| `run_subfinder()` | — | `subdomains.txt` |
+| `run_dnsx()` | `subdomains.txt` | `resolved.txt`, `domains_clean.txt` |
+| `run_httpx()` | `domains_clean.txt` | `alive.json`, `urls.txt` |
+| `run_gowitness()` | `urls.txt` | JPEG/PNG files in `output/screenshots/<domain>_<timestamp>/` |
+| `run_nuclei()` | `urls.txt` | `vulnerabilities.json` |
+
+If an intermediate file is missing or empty, the stage that depends on it either aborts the entire pipeline or is skipped gracefully — see [failure behavior](#failure-behavior) below.
+
+## Session directory structure
+
+Every pipeline run creates a dedicated session directory under `output/` named `<domain>_<timestamp>`, for example `output/example.com_20250426_143000/`. All intermediate files for that run live in this directory.
+
+```
+output/
+├── example.com_20250426_143000/   # Session directory
+│   ├── subdomains.txt             # Raw Subfinder output
+│   ├── resolved.txt               # DNSx output with IPs
+│   ├── domains_clean.txt          # Hostnames only (no IPs)
+│   ├── alive.json                 # HTTPx output (newline-delimited JSON)
+│   ├── urls.txt                   # Plain list of live URLs
+│   └── vulnerabilities.json       # Nuclei findings (newline-delimited JSON)
+├── html/
+│   └── report_example.com_20250426_143000.html
+├── json/
+│   └── report_example.com_20250426_143000.json
+├── screenshots/
+│   └── example.com_20250426_143000/   # JPEG/PNG screenshots
+├── logs/
+│   └── pipeline_20250426_143000.log
+└── history.db                     # SQLite database (all runs)
+```
+
+The session directory is created at startup by the `ReconPipeline.__init__()` constructor, before any stage runs.
+
+## Timeout management
+
+Every stage runs with a configurable timeout enforced by the `run_cmd()` method, which calls Python's `subprocess.run()` with the `timeout` parameter. If a tool exceeds its timeout, `run_cmd()` logs a warning and returns `False`.
+
+| Stage | Timeout |
+|-------|---------|
+| Subfinder | 90 seconds |
+| DNSx | 90 seconds |
+| HTTPx | 90 seconds |
+| GoWitness | 180 seconds |
+| Nuclei | 180 seconds |
+| Nuclei template download | 600 seconds |
+
+<Tip>
+  If you're scanning large targets with thousands of subdomains, consider running the pipeline with `nohup` or inside a `tmux` session. The timeouts apply per tool, not to the entire pipeline.
+</Tip>
+
+## Failure behavior
+
+Subfinder and DNSx are **critical stages**. If either fails, `run()` returns `False` immediately and the remaining stages do not run. Without a list of subdomains or resolved hosts, there is nothing for HTTPx, GoWitness, or Nuclei to work with.
+
+HTTPx, GoWitness, and Nuclei are **non-fatal stages**. If any of them fails, the pipeline continues and still generates reports from whatever data is available.
+
+```python
+# From scripts/recon_pipeline.py — run() method
+if not self.run_subfinder():
+    self.log.error("❌ Subfinder falló")
+    return False          # Pipeline aborts here
+
+if not self.run_dnsx():
+    self.log.error("❌ DNSx falló")
+    return False          # Pipeline aborts here
+
+self.run_httpx()          # Failure is non-fatal
+self.run_gowitness()      # Failure is non-fatal
+self.run_nuclei()         # Failure is non-fatal
+```
+
+## Post-stage processing
+
+After all five stages complete, the pipeline runs three additional steps:
+
+**New subdomain detection** — `check_new_subdomains()` compares the current `subdomains.txt` against the `subdomains` table in `output/history.db` (a SQLite database). Any subdomain not seen in a previous run is flagged as new. New subdomains are included in Telegram notifications and stored in the database for future comparisons.
+
+**Report generation** — `generate_html_report()` and `generate_json_report()` read `subdomains.txt`, `alive.json`, `vulnerabilities.json`, and the screenshot directory to produce a self-contained HTML report and a structured JSON report. Both are written to `output/html/` and `output/json/` respectively.
+
+**Telegram notification** — `send_telegram()` sends a Markdown-formatted summary to your configured Telegram bot, including total subdomains, active hosts, vulnerabilities, new subdomain count, and screenshot count. This step is skipped if `telegram.enabled` is `false` in `config/config.json`.
+
+## Stage reference
+
+<CardGroup cols={2}>
+  <Card title="Stage 1: Subfinder" icon="magnifying-glass" href="/pipeline/subfinder">
+    Passive subdomain enumeration from CT logs and public APIs
+  </Card>
+  <Card title="Stage 2: DNSx" icon="network-wired" href="/pipeline/dnsx">
+    DNS resolution and wildcard filtering
+  </Card>
+  <Card title="Stage 3: HTTPx" icon="globe" href="/pipeline/httpx">
+    HTTP/HTTPS probing and technology fingerprinting
+  </Card>
+  <Card title="Stage 4: GoWitness" icon="camera" href="/pipeline/gowitness">
+    Automated screenshot capture of live web interfaces
+  </Card>
+  <Card title="Stage 5: Nuclei" icon="shield-halved" href="/pipeline/nuclei">
+    Vulnerability scanning with curated templates
+  </Card>
+</CardGroup>

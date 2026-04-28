@@ -1,0 +1,147 @@
+---
+title: "Stage 5: Nuclei template-based vulnerability scanning"
+description: "Nuclei runs curated security templates against all live hosts in urls.txt, writing severity-filtered findings to vulnerabilities.json for review and reporting."
+---
+
+Nuclei is the fifth and final active stage of the pipeline. It runs a curated library of vulnerability templates against every live URL in `urls.txt`, checking each host for thousands of known security issues — misconfigurations, exposed panels, CVEs, default credentials, information disclosures, and more. Nuclei filters findings by severity, keeping only critical, high, and medium results, and writes each finding to `vulnerabilities.json` as newline-delimited JSON. Before the scan begins, the pipeline automatically downloads Nuclei templates if they are not already present on your system.
+
+## Template auto-download
+
+Before running the scan, `run_nuclei()` calls `ensure_nuclei_templates()`, which checks whether `~/nuclei-templates/` exists:
+
+```python
+# From scripts/recon_pipeline.py — ensure_nuclei_templates(), lines 76–94
+templates_path = Path.home() / "nuclei-templates"
+
+if not templates_path.exists():
+    self.log.info("[*] Descargando templates de Nuclei por primera vez...")
+    cmd = "nuclei -update-templates"
+    success, _ = self.run_cmd(cmd, timeout=600)
+```
+
+The download command runs with a **600-second timeout** to accommodate slow connections. If the download fails, the pipeline logs a warning but continues — Nuclei may still find some results if partial templates are available.
+
+To install or update templates manually:
+
+```bash
+nuclei -update-templates
+```
+
+<Tip>
+  Run `nuclei -update-templates` periodically to pull the latest templates. New templates are released frequently and cover newly disclosed CVEs and misconfigurations.
+</Tip>
+
+## What the pipeline runs
+
+`run_nuclei()` in `scripts/recon_pipeline.py` (line 160) executes the following command:
+
+```bash
+nuclei -l {urls_file} -json -silent -severity critical,high,medium -o {vulns_file} -timeout 5 -c 30 -stats
+```
+
+- `-l {urls_file}` — reads target URLs from `urls.txt`
+- `-json` — outputs one JSON object per finding
+- `-silent` — suppresses banner and informational output
+- `-severity critical,high,medium` — only runs templates tagged with these severity levels
+- `-o {vulns_file}` — writes findings to `vulnerabilities.json` in the session directory
+- `-timeout 5` — per-request timeout of 5 seconds
+- `-c 30` — 30 concurrent template executions
+- `-stats` — prints scan statistics to stderr during the run
+
+The command runs with a **180-second pipeline timeout**.
+
+## Input
+
+Nuclei reads from `urls.txt`. If `urls.txt` does not exist, `run_nuclei()` returns `False` without running Nuclei:
+
+```python
+# From scripts/recon_pipeline.py — run_nuclei(), line 162
+if not self.urls_file.exists():
+    return False
+```
+
+## Output
+
+### `vulnerabilities.json`
+
+Newline-delimited JSON — one JSON object per finding. Example:
+
+```
+output/example.com_20250426_143000/vulnerabilities.json
+```
+
+Example contents:
+
+```json
+{"template-id":"CVE-2021-44228","info":{"name":"Apache Log4j RCE","severity":"critical"},"host":"https://api.example.com","matched-at":"https://api.example.com/login"}
+{"template-id":"exposed-gitconfig","info":{"name":"Git Config File Exposure","severity":"medium"},"host":"https://dev.example.com","matched-at":"https://dev.example.com/.git/config"}
+```
+
+Each finding object includes these key fields used by the HTML report:
+
+| Field | Description |
+|-------|-------------|
+| `info.severity` | Finding severity: `critical`, `high`, or `medium` |
+| `info.name` | Human-readable vulnerability name |
+| `host` | Target host URL |
+| `template-id` | Nuclei template identifier |
+
+After the scan, the pipeline logs the count:
+
+```
+✅ 3 vulnerabilidades encontradas
+```
+
+If no findings are produced, the pipeline logs:
+
+```
+✅ No se encontraron vulnerabilidades
+```
+
+## Failure behavior
+
+Nuclei is a **non-fatal stage**. `run_nuclei()` always returns `True` after executing, regardless of whether findings were found — even if Nuclei produced no output file. If `vulnerabilities.json` is missing or empty, the HTML and JSON reports will show zero vulnerabilities, but the pipeline still completes successfully.
+
+## Reviewing results
+
+<Warning>
+  Nuclei can produce false positives. Always manually verify each finding before including it in a bug bounty report. Test the finding in a browser or with a targeted request to confirm the vulnerability is real and reproducible.
+</Warning>
+
+When reviewing `vulnerabilities.json`, prioritize findings in this order:
+
+1. **Critical and high severity** — these map to `info.severity` values of `critical` and `high`
+2. **Templates with known CVE identifiers** — `template-id` values starting with `CVE-` correspond to catalogued vulnerabilities with public proof-of-concept exploits
+3. **Unique findings** — findings on hosts that appear only once rather than across every host (which may indicate a global misconfiguration or false positive)
+
+The HTML report at `output/html/report_<domain>_<timestamp>.html` displays findings in a color-coded table — critical in red, high in orange, medium in yellow — for quick visual review.
+
+## Configuration
+
+The following keys in `config/config.json` correspond to Nuclei settings:
+
+```json config/config.json
+{
+  "nuclei": {
+    "templates": "latest",
+    "severity": "critical,high,medium",
+    "rate_limit": 150,
+    "concurrency": 25
+  }
+}
+```
+
+| Key | Default | Description |
+|-----|---------|-------------|
+| `templates` | `"latest"` | Template set to use. `"latest"` uses whatever is installed in `~/nuclei-templates/`. |
+| `severity` | `"critical,high,medium"` | Comma-separated list of severity levels to scan. |
+| `rate_limit` | `150` | Maximum HTTP requests per second. |
+| `concurrency` | `25` | Number of concurrent template executions. |
+
+<Note>
+  The pipeline's hardcoded command uses `-c 30` and does not inject `rate_limit` or `concurrency` from `config.json`. To change the runtime concurrency, edit the command string in `run_nuclei()` in `scripts/recon_pipeline.py` directly.
+</Note>
+
+<Tip>
+  On targets with strict rate limiting, reduce concurrency (`-c`) and add a rate limit flag (`-rl`) to avoid triggering WAF blocks or getting your IP banned during the scan.
+</Tip>
